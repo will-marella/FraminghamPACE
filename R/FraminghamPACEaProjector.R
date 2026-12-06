@@ -60,11 +60,36 @@ FraminghamPACEaProjector = function(betas,
     cli::cli_alert_warning("{length(low_cov_samples)} samples below coverage threshold ({sample_coverage_min*100}%). Scores will be set to NA for these samples.")
   }
 
-  # Report how many samples remain after filtering; short-circuit if none remain
+  # Result when no sample can be scored: every input sample with an NA score,
+  # plus the optional outputs when requested
+  all_na_result <- function() {
+    result <- rep(NA, ncol(betas))
+    names(result) <- colnames(betas)
+
+    pace_result <- data.frame(result)
+    colnames(pace_result) <- output_name
+    rownames(pace_result) <- colnames(betas)
+
+    if(return_normalized_betas || return_coverage) {
+      return(list(
+        pace_score = pace_result,
+        normalized_betas = NULL,
+        coverage = list(
+          sample = sample_cov,
+          threshold = sample_coverage_min
+        )
+      ))
+    } else {
+      return(pace_result)
+    }
+  }
+
+  # Report how many samples remain after filtering; if none remain, return
+  # the all-NA result now
   remaining_count <- length(setdiff(colnames(betas), low_cov_samples))
   if (remaining_count == 0) {
-    cli::cli_alert_danger("No samples remain after filtering at {sample_coverage_min*100}% coverage. Consider lowering 'sample_coverage_min'.")
-    return(invisible(NULL))
+    cli::cli_alert_danger("No samples remain after filtering at {sample_coverage_min*100}% coverage. All scores will be NA. Consider lowering 'sample_coverage_min'.")
+    return(all_na_result())
   }
   cli::cli_alert_success("{remaining_count} samples remain after filtering at {sample_coverage_min*100}% coverage (from {ncol(betas)}).")
 
@@ -76,7 +101,7 @@ FraminghamPACEaProjector = function(betas,
   }, silent = TRUE)
   
   # Work with a numeric matrix of betas
-  betas.mat <- time_stage("Subset to background", as.matrix(betas[which(rownames(betas) %in% model_data$gold_standard_probes[[model_name]]),]))
+  betas.mat <- time_stage("Subset to background", as.matrix(betas[which(rownames(betas) %in% model_data$gold_standard_probes[[model_name]]), , drop = FALSE]))
   
   # If probes don't exist, we'll add them as rows of values based on their mean in the gold standard dataset
   probesNotInMatrix <- model_data$gold_standard_probes[[model_name]][which(model_data$gold_standard_probes[[model_name]] %in% rownames(betas.mat) == F)]
@@ -95,31 +120,12 @@ FraminghamPACEaProjector = function(betas,
   # Identify samples to remove based on coverage threshold
   samplesToRemove <- intersect(colnames(betas.mat), low_cov_samples)
   if( length(samplesToRemove) > 0 ) {
-    betas.mat <- time_stage("Remove low-coverage samples", betas.mat[,-which(colnames(betas.mat) %in% samplesToRemove)])
+    betas.mat <- time_stage("Remove low-coverage samples", betas.mat[, -which(colnames(betas.mat) %in% samplesToRemove), drop = FALSE])
   }
   
   if(ncol(betas.mat) == 0) {
-    result <- rep(NA, ncol(betas))
-    names(result) <- colnames(betas)
-    
-    pace_result <- data.frame(result)
-    colnames(pace_result) <- output_name
-    rownames(pace_result) <- colnames(betas)
-    
     cat("WARNING: Empty beta matrix after removing low-coverage samples\n")
-    
-    if(return_normalized_betas || return_coverage) {
-      return(list(
-        pace_score = pace_result,
-        normalized_betas = NULL,
-        coverage = list(
-          sample = sample_cov,
-          threshold = sample_coverage_min
-        )
-      ))
-    } else {
-      return(pace_result)
-    }
+    return(all_na_result())
   }
   
   # Identify missingness on a probe level
